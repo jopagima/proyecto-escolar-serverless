@@ -4,6 +4,7 @@ import java.util.Map;
 
 import software.amazon.awscdk.Duration;
 import software.amazon.awscdk.services.cloudwatch.Alarm;
+import software.amazon.awscdk.services.cloudwatch.ComparisonOperator;
 import software.amazon.awscdk.services.cloudwatch.CreateAlarmOptions;
 import software.amazon.awscdk.services.cloudwatch.Metric;
 import software.amazon.awscdk.services.cloudwatch.TreatMissingData;
@@ -28,10 +29,15 @@ public class AccessDeniedAlarmConstruct extends Construct {
             .period(Duration.minutes(5))
             .build();
 
+        int threshold = 10;
+        int evaluationPeriods = 3;
+        int datapointsToAlarm = 2;
         Alarm alarm = totalAccessDeniedMetric.createAlarm(this, "AccessDeniedAlarm", 
             CreateAlarmOptions.builder()
-                .threshold(1)
-                .evaluationPeriods(1)
+                .threshold(threshold)
+                .evaluationPeriods(evaluationPeriods)
+                .datapointsToAlarm(datapointsToAlarm)
+                .comparisonOperator(ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD)
                 .build());
 
         // TODO 3: leave alertsTopic unused for now: wiring it is step 4        
