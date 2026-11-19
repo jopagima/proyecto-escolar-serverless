@@ -38,6 +38,7 @@ public class AccessDeniedAlarmConstruct extends Construct {
                 .evaluationPeriods(evaluationPeriods)
                 .datapointsToAlarm(datapointsToAlarm)
                 .comparisonOperator(ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD)
+                .treatMissingData(TreatMissingData.NOT_BREACHING)
                 .build());
 
         // TODO 3: leave alertsTopic unused for now: wiring it is step 4        

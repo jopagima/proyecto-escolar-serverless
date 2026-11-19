@@ -42,14 +42,18 @@ public class AccessDeniedAlarmConstructTest {
     
     @Test
     void raisesWhenTwoOfTheLastThreePeriodsReachTenDenials() {
-        // TODO 1: assert with hasResourceProperties on "AWS::CloudWatch::Alarm" that:
-        //         Threshold is 10, EvaluationPeriods is 3, DatapointsToAlarm is 2
-        //         and ComparisonOperator is "GreaterThanOrEqualToThreshold"
         template.hasResourceProperties("AWS::CloudWatch::Alarm", Map.of(
             "Threshold", 10,
             "EvaluationPeriods", 3,
             "DatapointsToAlarm", 2,
             "ComparisonOperator", "GreaterThanOrEqualToThreshold"
+        ));
+    }
+
+    @Test
+    void treatsMissingDataAsNotBreaching() {
+        template.hasResourceProperties("AWS::CloudWatch::Alarm", Map.of(
+            "TreatMissingData", "notBreaching"
         ));
     }
     
