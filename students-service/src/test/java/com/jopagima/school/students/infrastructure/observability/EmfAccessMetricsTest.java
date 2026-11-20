@@ -61,5 +61,17 @@ public class EmfAccessMetricsTest {
 
         assertEquals(1, lines.size());
         assertFalse(lines.get(0).contains("\n"));
-    }       
+    }  
+
+    @Test
+    void alsoPublishesTheTotalSeriesWithoutDimensions() throws Exception {
+        metrics.recordDenied("RegisterStudent", DenialReason.GROUP_NOT_ALLOWED);
+
+        JsonNode dimensionSets = objectMapper.readTree(lines.get(0))
+                .at("/_aws/CloudWatchMetrics/0/Dimensions");
+        assertEquals(2, dimensionSets.size());
+        assertTrue(dimensionSets.get(1).isArray());
+        assertEquals(0, dimensionSets.get(1).size());
+    }    
+    
 }

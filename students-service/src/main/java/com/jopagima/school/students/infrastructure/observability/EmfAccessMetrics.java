@@ -34,7 +34,8 @@ public class EmfAccessMetrics implements AccessMetrics{
                     "CloudWatchMetrics", List.of(
                         Map.of(
                             "Namespace", "SchoolPlatform/Access",
-                            "Dimensions", List.of(List.of("Operation", "Reason")),
+                            // The empty dimension set publishes the total series watched by AccessDeniedAlarm
+                            "Dimensions", List.of(List.of("Operation", "Reason"), List.of()),    
                             "Metrics", List.of(Map.of("Name", "AccessDenied", "Unit", "Count"))
                         )
                     )
@@ -43,6 +44,7 @@ public class EmfAccessMetrics implements AccessMetrics{
                 "Reason", reason.getLabel(),
                 "AccessDenied", 1
             ));
+
             sink.accept(line);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize access metric", e);
