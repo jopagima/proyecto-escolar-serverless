@@ -1,13 +1,12 @@
 package com.jopagima.school.infra.students;
 
-import java.util.Map;
-
 import software.amazon.awscdk.Duration;
 import software.amazon.awscdk.services.cloudwatch.Alarm;
 import software.amazon.awscdk.services.cloudwatch.ComparisonOperator;
 import software.amazon.awscdk.services.cloudwatch.CreateAlarmOptions;
 import software.amazon.awscdk.services.cloudwatch.Metric;
 import software.amazon.awscdk.services.cloudwatch.TreatMissingData;
+import software.amazon.awscdk.services.cloudwatch.actions.SnsAction;
 import software.amazon.awscdk.services.sns.Topic;
 import software.constructs.Construct;
 
@@ -41,7 +40,8 @@ public class AccessDeniedAlarmConstruct extends Construct {
                 .treatMissingData(TreatMissingData.NOT_BREACHING)
                 .build());
 
-        // TODO 3: leave alertsTopic unused for now: wiring it is step 4        
+ 
+        alarm.addAlarmAction(new SnsAction(alertsTopic));   
     }
 
 }

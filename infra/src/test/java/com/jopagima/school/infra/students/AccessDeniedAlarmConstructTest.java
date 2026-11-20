@@ -2,7 +2,9 @@ package com.jopagima.school.infra.students;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,5 +58,22 @@ public class AccessDeniedAlarmConstructTest {
             "TreatMissingData", "notBreaching"
         ));
     }
+
+    @Test
+    void notifiesTheSharedAlertsTopic() {
+        template.resourceCountIs("AWS::SNS::Topic", 1);
+        Set<String> keySetTopic = template.findResources("AWS::SNS::Topic").keySet();
+        assertEquals(1, keySetTopic.size());
+        String idTopic = keySetTopic.iterator().next();
+        template.hasResourceProperties(
+            "AWS::CloudWatch::Alarm",
+            Map.of(
+                "AlarmActions",
+                List.of(
+                    Map.of("Ref", idTopic)
+                )
+            )
+        );
+    }    
     
 }
