@@ -1,5 +1,7 @@
 package com.jopagima.school.infra.students;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import software.amazon.awscdk.App;
@@ -13,7 +15,11 @@ public class StudentsStackTest {
         App app = new App();
         StudentsStack stack = new StudentsStack(app, "TestStudentsStack", StackProps.builder().build());
         Template template = Template.fromStack(stack);
-        template.resourceCountIs("AWS::CloudWatch::Alarm", 2);
+        template.resourceCountIs("AWS::CloudWatch::Alarm", 3);
         template.resourceCountIs("AWS::SNS::Topic", 1);
-    }
+        template.hasResourceProperties("AWS::CloudWatch::Alarm", Map.of(
+                "Namespace", "SchoolPlatform/Access",
+                "MetricName", "AccessDenied"
+            ));
+        }
 }

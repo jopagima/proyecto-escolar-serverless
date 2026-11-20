@@ -17,9 +17,12 @@ import software.amazon.awscdk.services.cloudwatch.CreateAlarmOptions;
  */
 public class StudentsAlertsConstruct extends Construct {
 
+    private final Topic operationalAlertsTopic;
+
+
     public StudentsAlertsConstruct(Construct scope, String id, Function registerStudent, Function photoUpload) {
         super(scope, id);
-        Topic operationalAlertsTopic = new Topic(this, "OperationalAlertsTopic");
+        this.operationalAlertsTopic = new Topic(this, "OperationalAlertsTopic");
         createAlarm("RegisterStudentErrorsAlarm", registerStudent, operationalAlertsTopic);
         createAlarm("PhotoUploadErrorsAlarm", photoUpload, operationalAlertsTopic);
     }
@@ -34,6 +37,10 @@ public class StudentsAlertsConstruct extends Construct {
                 .treatMissingData(TreatMissingData.NOT_BREACHING)
                 .build());
         alarm.addAlarmAction(new SnsAction(topic));
+    }
+
+    public Topic getOperationalAlertsTopic() {
+        return operationalAlertsTopic;
     }
 
     private Metric errorsMetricOf(Function function) {

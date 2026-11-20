@@ -2,6 +2,7 @@ package com.jopagima.school.infra.students;
 
 import software.amazon.awscdk.Stack;
 import software.amazon.awscdk.StackProps;
+import software.amazon.awscdk.services.sns.Topic;
 import software.constructs.Construct;
 
 /**
@@ -19,7 +20,8 @@ public class StudentsStack extends Stack {
         StudentsUserPoolConstruct studentsUserPool = new StudentsUserPoolConstruct(this, "StudentsUserPool");
         // Create the Lambda function and API Gateway
         StudentsApiConstruct studentsApi = new StudentsApiConstruct (this, "StudentsApi", studentsTable.getTable(), studentsPhotoBucket.getBucket(), studentsUserPool.getAuthorizer());
-        new StudentsAlertsConstruct(this, "StudentsAlerts", studentsApi.getRegisterStudentFunction(), studentsApi.getPhotoUploadFunction());
+        StudentsAlertsConstruct studentsAlertsConstruct = new StudentsAlertsConstruct(this, "StudentsAlerts", studentsApi.getRegisterStudentFunction(), studentsApi.getPhotoUploadFunction());
+        Topic topic = studentsAlertsConstruct.getOperationalAlertsTopic();
+        new AccessDeniedAlarmConstruct(this, "AccessDeniedAlarm", topic);
     }
-
 }
