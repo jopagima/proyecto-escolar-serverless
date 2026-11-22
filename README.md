@@ -4,8 +4,14 @@ Serverless AWS migration of a Spring Boot + Spring Cloud microservices school
 management system (originally built with Eureka, Zuul/Spring Cloud Gateway, Feign,
 MySQL/MongoDB and Angular). This is a hands-on learning project to reinforce an AWS
 Developer certification and progress toward a Senior Cloud Architect Serverless level,
-rebuilding the same domain (students, courses, subjects, exams/questions, answers) as a
-100% serverless architecture with strict cost control.
+rebuilding the core of that domain as a 100% serverless architecture with strict cost
+control.
+
+**Scope (revised 2026-11-22).** The system manages **students, courses, subjects,
+enrollments and teacher announcements**. Exams, questions and answers from the original
+course are **out of scope**. A student enrolls in a **course** and inherits that course's
+subjects; a teacher can send mass announcements to everyone enrolled in a course or a
+subject, through two channels (in-app and email).
 
 > Educational proof-of-concept, not a production system. Every architectural decision
 > below is made with a PoC cost profile in mind — see [Cost control](#cost-control).
@@ -25,13 +31,18 @@ production once the pipeline exists.
 | Spring Cloud Load Balancer | Not needed — Lambda scales automatically |
 | Feign (sync inter-service HTTP) | SDK-to-SDK sync calls, or EventBridge/SQS/SNS async |
 | MySQL / MariaDB / PostgreSQL | DynamoDB on-demand (Aurora Serverless v2 discarded: fixed base cost + VPC/NAT) |
-| MongoDB (answers service) | DynamoDB on-demand (DocumentDB discarded: same reason as above) |
 | Blob/MultipartFile photo upload | S3 presigned URLs, direct upload from Angular |
 | JPQL joins across services | Write-time denormalization (no distributed sync joins) |
 | Curso-Alumno N:M relation (join table) | DynamoDB adjacency list pattern + GSI for the inverse query |
+| Curso-Asignatura N:M relation | Same adjacency list pattern, with an inverse GSI (subject → courses) |
 | Angular + Angular Material SPA | Unchanged, served from S3 + CloudFront |
+| *(new, not in the course)* Mass announcements | Publish → SNS → SQS (+ DLQ) → worker Lambda → in-app store and SES email |
 
-Full mapping, rationale and cost trade-offs are tracked in `memoria-progreso.md`.
+Out of scope after the revision: the exams, questions and answers services, and with
+them the MongoDB/DocumentDB mapping and the AI-assisted grading idea.
+
+Full mapping, rationale and cost trade-offs are tracked in
+[`docs/memoria-progreso.md`](./docs/memoria-progreso.md).
 
 ## Tech stack
 
@@ -43,6 +54,8 @@ Full mapping, rationale and cost trade-offs are tracked in `memoria-progreso.md`
 - **API layer:** Amazon API Gateway (HTTP API), Lambda proxy integration
 - **CI/CD:** AWS CodePipeline + AWS CodeBuild, triggered on push via GitHub CodeStar Connection
 - **Observability:** CloudWatch (log retention, EMF custom metrics, alarms) with SNS email notifications; AWS X-Ray tracing
+- **Messaging (Phase 4):** Amazon SNS (filter policies), Amazon SQS with a dead-letter queue, Amazon SES
+- **Generative AI (Phase 4B, planned):** Amazon Bedrock; Amazon Translate optional
 - **Testing:** JUnit 5, Mockito, CDK `Template` assertions
 - **Frontend (later phase):** Angular + Angular Material
 
@@ -50,13 +63,12 @@ Full mapping, rationale and cost trade-offs are tracked in `memoria-progreso.md`
 
 ```
 school-serverless-platform/
-├── infra/               # CDK constructs, stacks and the pipeline — the only module aware of CloudFormation
-├── commons/              # Shared Java utilities across services
-├── students-service/    # Alumnos bounded context (active, deployed)
-├── courses-service/     # Cursos bounded context (active — table modeled, domain pending)
-├── exams-service/       # Exámenes/Preguntas bounded context (created at Phase 3)
-├── answers-service/     # Respuestas bounded context (created at Phase 4)
-└── subjects-service/    # Asignaturas bounded context (created at Phase 5)
+├── infra/                  # CDK constructs, stacks and the pipeline — the only module aware of CloudFormation
+├── commons/                # Shared Java utilities across services
+├── students-service/       # Alumnos bounded context (active, deployed)
+├── courses-service/        # Cursos bounded context (active — table modeled, domain pending HTTP endpoints)
+├── subjects-service/       # Asignaturas bounded context (created at Phase 3)
+└── announcements-service/  # Avisos bounded context (created at Phase 4)
 ```
 
 Each service module follows a hexagonal layout: `domain/entities` (autovalidated
@@ -72,13 +84,26 @@ retrofit contract.
 ## Design conventions
 
 - **One DynamoDB table per bounded context**, with `PK`/`SK` key overloading as a
-  project-wide convention, even where a domain currently has a single item type.
+  project-wide convention, even where a domain currently has a single item type. Four
+  tables in total: students, courses, subjects, announcements.
 - **N:M relationships use the adjacency list pattern**: the parent entity and its
   relation items share the same table/item collection (same PK) — e.g. a Course item
   (`PK=COURSE#<id>`, `SK=METADATA`) and its enrollment items
   (`PK=COURSE#<id>`, `SK=STUDENT#<studentId>`). A GSI answers the inverse query (e.g.
   "courses for a student") without a table scan, using `KEYS_ONLY` projection when full
   attribute duplication isn't needed.
+- **School model for enrollment**: a student enrolls in a course and inherits its
+  subjects. A student's subjects are derived by querying the courses they are enrolled
+  in, never stored. Enrolling directly in individual subjects (an "academy" model) is
+  out of scope and can be added later as a second form of enrollment.
+- **Announcement recipients**: an announcement to a course reaches its enrolled students;
+  an announcement to a subject reaches the students of every course that includes the
+  subject, without duplicates. This resolution is a pure Domain Service developed with TDD.
+- **Two delivery channels as output adapters**: in-app and email (SES) sit behind the same
+  outbound port, so a channel can be added or removed without touching the use case.
+- **AI proposes, a human confirms** (Phase 4B): generated drafts and classifications are
+  never published without teacher review; tests never call Bedrock; every result stores
+  `modelId` and `promptVersion`.
 - **`PAY_PER_REQUEST` billing** everywhere — no fixed/hourly-cost resource is introduced
   without an explicit justification and cost estimate.
 - **Identity as a Value Object**: `Id` (backed by a real UUID, in `commons`) with two
@@ -105,17 +130,20 @@ retrofit contract.
   its first Lambda is implemented: the Lambda runtime has no access to the local Maven
   repository, so all runtime dependencies must be bundled into the deployed artifact.
 - Code, comments, and identifiers are always in English; design rationale and daily
-  session material are documented in Spanish (see `memoria-progreso.md`).
+  session material are documented in Spanish (see `docs/memoria-progreso.md`).
 
 ## Cost control
 
 This project substitutes AWS services only when a cheaper alternative delivers the same
 functional/learning value (e.g. DynamoDB over Aurora Serverless v2/DocumentDB, API
 Gateway HTTP API over REST API). Services with real but low cost are kept when they add
-genuine architectural learning (e.g. Step Functions Express, Cognito, CDK Pipelines,
+genuine architectural learning (e.g. Cognito, CDK Pipelines, SNS/SQS, SES,
 CodePipeline/CodeBuild — the project's only fixed-cost service, ~$1/month, accepted
 explicitly for its learning value). Any new resource with non-trivial cost is called out
-explicitly, with an estimate, before being introduced.
+explicitly, with an estimate, before being introduced. Two items to verify before use:
+SES starts in sandbox mode (verified addresses only) and its per-email price, and Bedrock
+is billed per token — an AWS Budgets alert, a small model and a cap on output tokens come
+first.
 
 ## Roadmap
 
@@ -123,15 +151,18 @@ explicitly, with an estimate, before being introduced.
 |---|---|---|
 | 0 | Setup & diagnosis | ✅ Closed |
 | 1 | Students (CRUD, DynamoDB, Lambda, API Gateway, CI/CD pipeline) | ✅ Closed — deployed and verified end-to-end in production |
-| 2 | Courses — hexagonal architecture | ✅ Closed (Día 9 of 9 verified — both services migrated to hexagonal; student photo upload via S3 presigned URL, Cognito authentication and observability deployed and verified) |
-| 3 | Exams / Questions | ⏳ Pending |
-| 4 | Answers | ⏳ Pending |
-| 4B | AI-assisted answer grading (SQS, Bedrock, Step Functions) | 💡 Proposed — starts after Phases 3 and 4 |
-| 5 | Subjects (parent/child hierarchy, cursor pagination) | ⏳ Pending |
-| 6 | Angular frontend (hexagonal frontend activated) | ⏳ Pending |
+| 2 | Courses — hexagonal architecture | ✅ Closed (Día 9 of 9 verified — both services migrated to hexagonal; student photo upload via S3 presigned URL, Cognito authentication, observability and the denied-access alarm deployed and verified) |
+| 3 | Subjects (course-subject relation, inverse GSI, parent/child hierarchy, cursor pagination) | ⏳ Next |
+| 4 | Announcements (Cognito user ↔ student link, in-app + email delivery, SNS → SQS → worker with DLQ, SNS filters, DLQ alarm) | ⏳ Pending |
+| 4B | Generative AI with Bedrock (announcement drafting, urgency classification; Translate optional) | 💡 Proposed — starts after Phase 4 |
+| 5 | Angular frontend (hexagonal frontend activated) | ⏳ Pending |
+
+The former Phases 3 (Exams/Questions), 4 (Answers) and 4B (AI-assisted answer grading)
+were removed by the scope change of 2026-11-22; Subjects moved from Phase 5 to Phase 3
+and the Angular frontend from Phase 6 to Phase 5.
 
 Day-by-day progress, technical decisions and open questions are tracked in
-[`memoria-progreso.md`](./memoria-progreso.md) — read it first when resuming work.
+[`docs/memoria-progreso.md`](./docs/memoria-progreso.md) — read it first when resuming work.
 
 ## Building and testing
 
@@ -207,8 +238,9 @@ users: no token and a forged token `401`, a student `403`, a teacher `200`/`201`
 `CallerGroups` class parses the `cognito:groups` claim strictly, and every access-control
 test was checked by deliberately breaking the code. Known limitations: students cannot do
 anything yet because there is no link between a Cognito user and a student record, so
-"a student may only upload their own photo" is still open; the test client uses
-`USER_PASSWORD_AUTH`, which the frontend must replace with SRP.
+"a student may only upload their own photo" is still open (it becomes the first task of
+Phase 4, since students must be able to read their own announcements); the test client
+uses `USER_PASSWORD_AUTH`, which the frontend must replace with SRP.
 
 **Día 9 — observability (deployed and verified).** Every denied access is counted with a
 custom CloudWatch metric (`SchoolPlatform/Access`, `AccessDenied`, dimensions `Operation` and
@@ -225,5 +257,19 @@ log groups show `2 weeks`, and three 403s per operation produced two `AccessDeni
 metrics each summing 3. X-Ray shows a Java cold start of 1.8 to 2.7 s against 7 to 10 ms
 warm (measured on 403 rejections only), and the HTTP API does not appear in the traces.
 The pipeline had been failing for seven days because the pinned CDK CLI could not read the
-assembly of the newer CDK library; it now installs `aws-cdk@latest`. Known gaps: no alarm on
-`AccessDenied` yet, and it is not yet known whether DynamoDB and S3 appear in the traces.
+assembly of the newer CDK library; it now installs `aws-cdk@latest`. Known gap: it is not yet
+known whether DynamoDB and S3 appear in the traces.
+
+**Alarm on denied access (deployed and verified).** Each EMF dimension set creates a
+separate CloudWatch series and an alarm watches exactly one, so the metric now also
+publishes a total series through an empty dimension set. `AccessDeniedAlarmConstruct` alarms
+when the 5-minute sum reaches 10 in 2 of the last 3 periods, treats missing data as not
+breaching and notifies the shared SNS topic. Verified against AWS: two bursts of 12 denials
+more than five minutes apart moved the alarm `OK → ALARM` with an email, and it returned to
+`OK` about 19 minutes later; 13 denials split across two periods did not trigger it.
+
+**Scope change (2026-11-22).** At the client's request the exams, questions and answers
+domain was dropped; the system now manages students, courses, subjects, enrollments and
+mass announcements from teachers. Nothing already built is affected: Phases 1 and 2 stay
+as they are, and the existing `teacher` Cognito group is what will authorize publishing
+announcements. Next step: Phase 3, Day 1 (course-subject relation).

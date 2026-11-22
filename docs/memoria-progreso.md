@@ -1,15 +1,55 @@
 # Memoria de Progreso — Senior Cloud Architect Serverless
 
-## Propósito del proyecto (fijado en la fase 0)
-Sistema de gestión escolar (alumnos, cursos, asignaturas, exámenes/preguntas y respuestas
-de los alumnos), replicando el dominio del curso "Microservicios con Spring Cloud y
-Angular", reimplementado en clave 100% serverless AWS (Lambda, API Gateway, DynamoDB, S3,
-Cognito) con Java + Maven, y frontend Angular apuntando a API Gateway.
+## Propósito del proyecto (revisado el 22-11-2026)
+Sistema de gestión escolar (alumnos, cursos, asignaturas, matrículas y avisos masivos del
+profesor), basado en el dominio del curso "Microservicios con Spring Cloud y Angular" pero
+**sin el dominio de exámenes** (preguntas y respuestas), reimplementado en clave 100%
+serverless AWS (Lambda, API Gateway, DynamoDB, S3, Cognito, SNS, SQS, SES) con Java + Maven,
+y frontend Angular apuntando a API Gateway.
+
+El propósito original (Fase 0) incluía exámenes, preguntas y respuestas de los alumnos; se
+reabrió por decisión de José como cliente el 22-11-2026 (ver «Cambio de alcance»).
 
 ## Fase actual
-Fase: 2 (Cursos) — **cerrada** (Días 1 a 9 verificados)
-Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente: Fase 3
-(Exámenes), o un día corto para la alarma sobre `AccessDenied` (a decidir)
+Fase: 2 (Cursos) — **cerrada** (Días 1 a 9 verificados, más la lección de la alarma)
+Día: lección «alarma sobre `AccessDenied`» cerrada y verificada en AWS el 20-11-2026.
+Cambio de alcance aprobado el 22-11-2026.
+Siguiente: **Fase 3 — Asignaturas, Día 1** (relación curso-asignatura) — a confirmar con
+«continuar».
+
+## Cambio de alcance (22-11-2026, decisión de José como cliente)
+- **Se elimina** el dominio de exámenes: preguntas, respuestas y la corrección con IA de
+  respuestas. Desaparecen las antiguas Fases 3 (Exámenes/Preguntas), 4 (Respuestas) y 4B
+  (corrección asistida con Bedrock + SQS + Step Functions). Esto contradice el «propósito de
+  negocio ya decidido» de las instrucciones del Project y el temario del curso; se toma como
+  decisión nueva de José.
+- **Se mantiene** la gestión de alumnos, cursos, asignaturas y matrículas.
+- **Se añade** que el profesor pueda enviar avisos masivos a los inscritos en un curso o
+  asignatura (por ejemplo «hoy no hay clase» o «entregar este trabajo»).
+- **Modelo de matrícula: «escuela»** (decidido por José «por no rehacer todo lo hecho»): el
+  alumno se matricula en el **curso** y hereda las asignaturas de ese curso. El modelo
+  «academia» (matrícula directa en asignaturas sueltas) queda fuera de alcance y se podría
+  añadir después como segunda forma de matrícula, sin tirar lo hecho.
+- **Canales del aviso: los dos** — dentro de la app y por correo (SES). Criterio de José:
+  al ser un proyecto solo de aprendizaje, cuantos más servicios se acomoden, mejor. Ambos
+  canales son adaptadores de salida detrás de un mismo puerto.
+- **IA**: se reserva una Fase 4B nueva con Bedrock (ver «Pendiente / próximo día»).
+- **Lo ya construido no cambia**: las Fases 1 y 2 siguen como están, y el grupo `teacher` de
+  Cognito es el que autorizará publicar avisos.
+
+## Hoja de ruta revisada
+| Fase | Alcance | Estado |
+|---|---|---|
+| 0 | Diagnóstico y setup | Cerrada |
+| 1 | Alumnos (CRUD, DynamoDB, Lambda, API Gateway, pipeline CI/CD) | Cerrada, verificada en producción |
+| 2 | Cursos, hexagonal, S3, Cognito, observabilidad, alarma | Cerrada |
+| 3 | Asignaturas: relación curso-asignatura, GSI inverso, jerarquía `parentId`, paginación por cursor | Siguiente |
+| 4 | Avisos: vínculo usuario Cognito↔alumno, publicación + in-app, reparto SNS→SQS→worker con DLQ, SES, filtros SNS por canal/urgencia, alarma por DLQ | Pendiente |
+| 4B | IA con Bedrock: borrador de avisos y clasificación de urgencia; Translate opcional | Propuesta |
+| 5 | Frontend Angular (hexagonal frontend) — antes Fase 6 | Pendiente |
+
+Servicios nuevos previstos: SNS, SES, Bedrock (+ Translate opcional); SQS/DLQ como
+consolidación (ya usados en el repo anterior).
 
 ## Hecho hasta ahora
 - Fase 0 — Diagnóstico (repo anterior vs. nivel senior), mapeo curso→AWS contrastado
@@ -324,12 +364,57 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
   completo sobre este día; el MOBI y el zip del fuente ya no se entregan (el fuente se
   conserva en `.book-source/` dentro de la carpeta de salida).
 
+- Fase 2, lección extra — **Alarma sobre `AccessDenied`** (cerrada y verificada en AWS el
+  20-11-2026). Cierra el pendiente del Día 9. Siete pasos, un commit por test en verde:
+  `648d705` alarma sobre la serie total; `550a811` umbral y regla 2 de 3; `17cf711` datos
+  ausentes = no incumplen; `239f9ef` notifica al tema compartido; `2f3f5c4` refactor (import
+  sin usar, antes `refactor; ...`, corregido con `git commit --amend` al no estar subido);
+  `056f831` cableado en `StudentsStack`; `dfd77a2` serie total en `EmfAccessMetrics`.
+  **Diseño (D-30)**: una alarma vigila **una sola serie**, y cada `DimensionSet` EMF crea una
+  serie distinta; para alarmar sobre «todas las denegaciones» hace falta una serie agregada.
+  Se añade un conjunto de dimensiones **vacío** (`List.of()`, válido según la especificación
+  EMF), que publica la serie sin dimensiones. Alarma: `Sum`, periodo de 5 min, umbral 10 con
+  `>=` (explícito), 3 periodos de evaluación y 2 para alarmar (2 de 3), `NOT_BREACHING`,
+  `SnsAction` sobre el tema compartido `OperationalAlertsTopic` (solo acción en `ALARM`, sin
+  correo de OK, a propósito). `StudentsAlertsConstruct` expone `getOperationalAlertsTopic()`.
+  Series EMF: máximo 5 (4 con dimensiones + 1 total; hoy existen 3 con datos).
+  **Tests**: `infra` 26 (4 nuevos en `AccessDeniedAlarmConstructTest` y
+  `StudentsStackTest` ahora exige 3 alarmas y 1 tema); `students-service` 52 (nuevo
+  `alsoPublishesTheTotalSeriesWithoutDimensions`); `commons` 5; `courses-service` 21.
+  **Verificado en AWS (eu-west-1)**: pipeline `SchoolPipeline` en verde con `dfd77a2`;
+  `list-metrics` muestra la serie con `"Dimensions": []`. Dos bucles viejos de 13
+  denegaciones repartidas 7/6 en dos periodos **no** disparan la alarma. Dos ráfagas de 12
+  separadas más de 5 min (21:31:51 y 21:37:46 UTC) sí: `OK → ALARM` a las 21:38:52, acción
+  SNS ejecutada y correo recibido; `ALARM → OK` a las 21:57:52. Historial:
+  creada 20:36:27; `INSUFFICIENT_DATA → OK` 20:36:52.
+  **Lecciones**: (1) los periodos de una alarma **no están alineados al reloj**; solo
+  importa que dos ráfagas queden a más de 5 min. (2) La vuelta a `OK` tardó ~19 min tras la
+  última ráfaga, no 10-15 como estimé; comportamiento observado, sin causa verificada.
+  (3) Un test que aserta una propiedad `Ref` de primer nivel daba un rojo falso
+  (`Missing key 'Ref'`): se reescribió sobre `AlarmActions` = lista de un `Ref`; un rojo con un
+  mensaje distinto del previsto delata un test mal escrito. (4) Un `git diff` no muestra
+  ficheros nuevos sin seguir ni, tras comitear, la implementación: hacer `git add` **antes** de
+  romper el código a propósito y comparar el diff preparado. (5) `curl -s` que imprime `000` =
+  sin respuesta HTTP (variables de CloudShell vacías: se pierden por sesión). (6) El
+  `Username` de un usuario del pool es el `sub`; para buscar por correo, `list-users
+  --filter 'email = "..."'`. (7) Un comentario en español dentro del código es un error:
+  reescrito en inglés como comentario del «porqué».
+  **Datos de prueba**: usuario `alumno.prueba403@example.com` (grupo `student`) borrado con
+  `admin-delete-user`; **pendiente confirmar** con `list-users --filter` que ya no existe.
+
+- **Cambio de alcance (22-11-2026)** — sin código nuevo. Se elimina el dominio de exámenes y
+  se añaden avisos masivos; modelo de matrícula «escuela» y avisos por los dos canales (ver
+  «Cambio de alcance» al principio). Hoja de ruta rehecha: Asignaturas (3), Avisos (4), IA
+  con Bedrock (4B), Angular (5). `README.md` reescrito y apuntando a `docs/memoria-progreso.md`
+  (el enlace anterior `./memoria-progreso.md` apuntaba a la raíz, donde el fichero no está).
+
 ## Decisiones técnicas ya tomadas (no reabrir sin motivo)
 - Repo del proyecto: `proyecto-escolar-serverless`. Maven multi-módulo (`infra`,
   `commons`, `students-service`, `courses-service`), Java 17, CDK 2.260.0, AWS SDK v2
-  2.25.0.
-- Un microservicio por bounded context → una tabla DynamoDB por microservicio (5 tablas
-  en total). PK/SK overloading como convención de todo el proyecto desde el Día 1.
+  2.25.0. Módulos futuros: `subjects-service` (Fase 3) y `announcements-service` (Fase 4).
+- Un microservicio por bounded context → una tabla DynamoDB por microservicio (**4 tablas
+  en total tras el cambio de alcance**: students, courses, subjects, announcements; antes 5).
+  PK/SK overloading como convención de todo el proyecto desde el Día 1.
 - Relaciones N:M se modelan con el patrón adjacency list: la entidad principal y su
   relación viven en la misma tabla/Item collection (misma PK), no en una tabla de
   unión separada. Un GSI resuelve la consulta inversa sin escanear, con proyección
@@ -342,10 +427,31 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
 - Domain Services son funciones estáticas puras, sin estado, sin dependencias de
   Infrastructure ni de Application — regla verificada con un caso real corregido en
   Fase 2 Día 3 (`EnrollmentEligibilityService`).
-- Preguntas embebidas dentro del Item de Examen (no tabla separada).
-- Jerarquía Asignatura padre/hija resuelta con GSI sobre `parentId`.
-- Joins distribuidos (Alumno+Pregunta+Examen en Respuestas) resueltos con
-  denormalización en escritura, sustituyendo el Feign síncrono del curso original.
+- **(Retirada el 22-11-2026)** ~~Preguntas embebidas dentro del Item de Examen~~ — el
+  dominio de exámenes ya no existe.
+- Jerarquía Asignatura padre/hija resuelta con GSI sobre `parentId` (se mantiene, Fase 3).
+- **(Retirada el 22-11-2026)** ~~Joins distribuidos (Alumno+Pregunta+Examen en Respuestas)
+  con denormalización en escritura~~ — ya no hay Respuestas. El principio general
+  (denormalizar en escritura en vez de joins síncronos entre servicios, sustituyendo Feign)
+  sigue siendo válido para donde aplique, por ejemplo en los avisos.
+- **Modelo de matrícula «escuela» (22-11-2026)**: el alumno se matricula en el curso y
+  hereda las asignaturas de ese curso. Relación curso-asignatura N:M como adjacency list
+  (`COURSE#id` / `SUBJECT#id`) más un GSI inverso asignatura→cursos. Las asignaturas de un
+  alumno se **derivan** (consulta de sus cursos), no se guardan. Matrícula directa en
+  asignaturas (modelo «academia»): fuera de alcance, ampliable después.
+- **Destinatarios de un aviso (22-11-2026)**: aviso a un curso = sus matriculados; aviso a
+  una asignatura = alumnos de todos los cursos que la incluyen, sin repetidos. La resolución
+  es un Domain Service puro con TDD. Los matriculados de un curso salen de una Query
+  (`begins_with(SK, "STUDENT#")`) sobre la misma Item collection.
+- **Avisos por dos canales (22-11-2026)**: dentro de la app y por correo (SES), como
+  adaptadores de salida detrás de un mismo puerto. SNS con suscripciones de correo por
+  alumno no se usa: exige confirmación de cada suscriptor y no escala; el reparto es
+  SNS/SQS + worker + SES.
+- **IA: la IA propone, el profesor confirma (22-11-2026)**: nunca se publica un texto o una
+  etiqueta generados sin revisión; los tests nunca llaman a Bedrock (generador falso en
+  aplicación y cliente simulado en los tests de contrato); cada resultado guarda `modelId` y
+  `promptVersion`; no se envían datos personales de alumnos en el prompt; AWS Budgets con
+  alerta, un modelo pequeño y un máximo de tokens de salida antes de habilitarlo.
 - Persistencia con SDK v2 de bajo nivel (`DynamoDbClient`), no Enhanced Client.
 - Escrituras con `ConditionExpression` (`attribute_not_exists(PK)`) en vez de
   leer-antes-de-escribir — verificado en producción (409 real) en Fase 1.
@@ -364,7 +470,8 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
   `s3:GetObject` y `s3:DeleteObject`, para que ese permiso no se amplíe sin que nadie lo
   note. Coste asumido: un nombre de acción o ARN mal escrito falla en ejecución sin
   avisar al desplegar, así que el test es obligatorio.
-- Cognito con grupos de roles: activado desde la Fase 1 — aún no implementado, pendiente.
+- Cognito con grupos de roles: implementado y verificado en el Día 8 (`student`, `teacher`,
+  `admin`).
 - Todo módulo de servicio con Lambdas incluye `maven-shade-plugin` desde su creación.
 - Todo handler Lambda necesita un constructor público sin argumentos (runtime Lambda
   instancia por reflexión).
@@ -434,7 +541,8 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
   `domain/`, desviación pendiente de corregir. Alcance ampliado a `students-service`:
   `Email` (VO) para `Student`, ya anticipado por la guía como "candidato inmediato...
   si el campo se repite" (§4.3). `firstName`/`lastName` se quedan como `String` plano
-  (sin regla propia más allá de no-blanco, no hay caso de VO todavía).
+  (sin regla propia más allá de no-blanco, no hay caso de VO todavía). *(Aplicado en los
+  Días 5 y 6.)*
 - **Git Strategy**: Conventional Commits con descripción ≤50 caracteres, adoptado desde
   ya para commits nuevos. **Granularidad reforzada (decisión de José, Fase 2 Día 4)**:
   un commit por cada test individual que pasa a verde, nunca agrupado por bloque/día —
@@ -448,13 +556,15 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
 - Arquitectura hexagonal backend: se activa formalmente al cierre de la Fase 2 (Día 4),
   con `EnrollStudentInCourseUseCase` como primer UseCase real, aplicada
   retroactivamente a Alumnos y Cursos.
-- Arquitectura hexagonal frontend: se activa de forma incremental al inicio de la Fase 6.
+- Arquitectura hexagonal frontend: se activa de forma incremental al inicio de la **Fase 5**
+  (antes Fase 6).
 - Pipeline CI/CD (CodeStar Connection GitHub + CodeBuild + CDK Pipelines
   self-mutating): operativo y verificado desde el cierre de Fase 1.
 - Control de costes: PoC formativo, criterio de sustituir (no eliminar) — DynamoDB en
-  vez de Aurora Serverless v2/DocumentDB, API Gateway HTTP API en vez de REST API,
-  Step Functions Express mantenido por valor de aprendizaje. CodePipeline+CodeBuild:
-  único coste fijo del proyecto (~$1/mes + minutos de build), aceptado explícitamente.
+  vez de Aurora Serverless v2/DocumentDB, API Gateway HTTP API en vez de REST API.
+  CodePipeline+CodeBuild: único coste fijo del proyecto (~$1/mes + minutos de build),
+  aceptado explícitamente. SES (precio por correo y modo sandbox) y Bedrock (por token)
+  sin verificar en vivo: se estiman y se comprueban antes de habilitarlos.
 - TDD reforzado en código con SDK de AWS: todo adaptador SDK lleva tests de contrato
   con mocks/stubs, sin dependencia real de AWS en los tests unitarios (no se reabre).
   Un getter que solo devuelve una constante literal no requiere test dedicado.
@@ -477,6 +587,10 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
   (D-28); arranque en frío de Java asumido en el PoC, sin SnapStart ni más memoria por ahora
   (D-27); CLI de CDK con `@latest` en el pipeline (D-26); toda pieza nueva de infraestructura
   lleva un test sobre **la pila real** (D-29).
+- **Alarma sobre `AccessDenied` (D-30)**: serie agregada con `DimensionSet` vacío (no una
+  alarma por combinación ni métricas matemáticas); `Sum` en 5 min, `>= 10`, 2 de 3,
+  `NOT_BREACHING`, tema SNS compartido, sin acción en `OK`. Umbral 10 es un valor de PoC,
+  sin base en tráfico real.
 - **Idioma del libro de estudio**: inglés, desde la edición 4 (6-11-2026). La regla «código en
   inglés, explicación en español» sigue vigente para el resto del proyecto; esta memoria sigue
   en español. El libro se entrega solo en PDF y EPUB.
@@ -565,6 +679,8 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
   ventana antes de sospechar de la configuración.
 - Credenciales de prueba: el usuario de prueba tenía grupo `student` y una contraseña conocida
   (pegada en la conversación); se borra al terminar y se comprueba con `list-users`.
+- **Enlace roto en el README** (22-11-2026): apuntaba a `./memoria-progreso.md` en la raíz, pero
+  el fichero vive en `docs/`. Corregido en la reescritura del README.
 
 ## Servicios AWS de la hoja de ruta original ya acoplados
 - DynamoDB — Fase 1, Día 1.
@@ -576,54 +692,50 @@ Día: 9 (Observabilidad) cerrado y verificado en AWS el 6-11-2026 — siguiente:
 - Amazon CloudWatch (retención de logs, métricas EMF, alarmas) + Amazon SNS + AWS X-Ray —
   Fase 2, Día 9, operativo y verificado.
 
+**Previstos tras el cambio de alcance (aún sin acoplar):** Amazon SNS con filtros hacia SQS
+(Fase 4; de la hoja de ruta, Días 23-24), Amazon SQS con DLQ y respuesta parcial de lote
+(Fase 4, consolidación), Amazon SES (Fase 4), Amazon Bedrock (Fase 4B) y Amazon Translate
+(opcional, Fase 4B).
+
 ## Pendiente / próximo día
-**Fase 2, Día 5 — cerrado** (Skill definida, `courses-service` migrado, bug del
-atributo `id` corregido, mensaje duplicado limpiado).
+**Fase 3, Día 1 — siguiente (a confirmar con «continuar»).** Módulo `subjects-service` con
+`maven-shade-plugin` desde el inicio y la relación curso-asignatura como adjacency list
+(`COURSE#id` / `SUBJECT#id`) con su GSI inverso asignatura→cursos, en el mismo formato de
+siempre (material, explicación, código de partida con TODOs, modo de trabajo, commit).
 
-**Resuelto, sin commit propio**: `EnrollStudentInCourseUseCase` ya llama a
-`EnrollmentEligibilityService.canEnroll(...)` en vez de comparar
-`currentEnrollments`/`maxCapacity` inline — el cambio quedó incluido dentro del commit
-`refactor(courses): apply hexagonal retrofit` en vez de en un commit aparte (José lo
-confirma tras revisar el código ya comiteado, no fue un paso deliberado de ese commit).
+**Fase 3 — Asignaturas (alcance provisional):** relación curso-asignatura, GSI inverso,
+jerarquía padre/hija con GSI sobre `parentId`, un día dedicado a paginación por cursor.
 
-**Fase 2, Día 6 — cerrado.** Retrofit de `students-service` aplicado, commiteado paso a
-paso con aprobación explícita, desplegado vía pipeline y verificado con `curl -i` real
-(422 en validación, 201 con `id` generado por el servidor). Ver detalle completo en el
-diario ("Hecho hasta ahora") y las dos decisiones que quedan ahí documentadas
-(422 sin excepción; `id` en el body de respuesta).
+**Fase 4 — Avisos (esqueleto provisional, el contenido se entrega día a día):**
+1. Vínculo usuario de Cognito ↔ alumno (antes pendiente; sin él un alumno no puede leer sus
+   avisos). Probablemente con un atributo del usuario o el `sub` guardado en el alumno.
+2. Dominio `Announcement` y Domain Service de resolución de destinatarios (curso y
+   asignatura, sin repetidos), con TDD.
+3. Publicación por el profesor (grupo `teacher`/`admin`) y canal dentro de la app (el alumno
+   consulta sus avisos).
+4. Reparto asíncrono: SNS → SQS con DLQ → Lambda trabajadora (lote parcial con
+   `ReportBatchItemFailures`, idempotencia, concurrencia limitada).
+5. Canal de correo con SES como segundo adaptador de salida (ojo: modo sandbox y direcciones
+   verificadas; comprobar el precio en vivo).
+6. Filtros de SNS por canal/urgencia.
+7. Observabilidad del flujo: métricas EMF y alarma por mensajes en la DLQ.
 
-**Cierre de las dos tareas menores, antes de abrir el Día 7:**
-- **Javadoc de `CourseRepository`**: corregido — el texto ya no sugiere que las
-  operaciones de matrícula son un pendiente ("not part of this port yet"), ahora explica
-  que viven permanentemente en un puerto distinto (`CourseEnrollmentRepository`) por
-  tratarse de un agregado independiente. Commit: `docs(courses): fix stale
-  CourseRepository javadoc`.
-- **`Student.reconstitute`/`Email.reconstitute`**: **pospuesto**, mismo criterio que
-  `CoursesServiceFactory` (no se construye infraestructura sin consumidor real — hoy
-  no hay ningún UseCase ni handler que llame a `findById` en `students-service`). Se
-  implementará el día que exista ese consumidor.
-- **Decisión sobre los alumnos de Fase 1 con IDs no-UUID** (`"s-001"` y similares):
-  **resuelta**. Son datos de prueba generados con `curl` durante la verificación de la
-  Fase 1, sin valor de negocio que preservar. Cuando se implemente `findById` en
-  `students-service`, esos ítems antiguos simplemente no serán recuperables por ese
-  método (`Id.generateFromPlainTextIdentifier` los rechazará con `ValidationError`) —
-  se documenta como limitación conocida y aceptada, sin migración de datos. Si llegan a
-  estorbar, se borran de la tabla a mano.
+**Fase 4B — IA con Bedrock (propuesta, tras la Fase 4):**
+- Borrador de avisos (el caso recomendado): el profesor escribe dos líneas y el modelo propone
+  el aviso completo; puerto `AnnouncementDrafter`, adaptador de Bedrock; el profesor revisa
+  y envía. No lleva datos de alumnos al prompt.
+- Clasificación de urgencia: etiqueta `urgent`/`task`/`info` como atributo del mensaje, que
+  los filtros de SNS usan para enrutar (urgentes por correo y app, informativos solo por la
+  app); el profesor puede corregirla antes de enviar.
+- Traducción de avisos (opcional) con Amazon Translate, más barato y determinista que un LLM.
+- Reglas: ver «IA: la IA propone, el profesor confirma» en las decisiones. Puntos sin
+  verificar: precio de Bedrock, qué modelos hay en eu-west-1 (o con perfil de inferencia
+  entre regiones) y si hay que solicitar acceso.
 
-**Fase 2, Día 7 — cerrado y verificado en producción (10-10-2026)** — S3 presigned URL
-(foto de alumno). `students-service` (18 tests) e `infra` (9 tests) en verde; desplegado
-por el pipeline y comprobado con `GET` 200, `PUT` 200 directo a S3 y 422 con id mal
-formado (detalle en "Hecho hasta ahora"). Revisado antes del push el `git diff
-origin/main -- infra/`: solo el cableado del Día 7, sin tocar la tabla ni la ruta
-`POST /students`; el permiso quedó acotado a `bucket.arnForObjects("students/*")`.
+**Fase 5 — Angular** (antes Fase 6): hexagonal frontend incremental. Necesitará CORS en el
+bucket y en la API, SRP en vez de `USER_PASSWORD_AUTH`, y `Content-Type: application/json`.
 
-**Fase 2, Día 8 — cerrado y verificado en producción (21-10-2026)** — Cognito: User Pool,
-grupos, autorizador JWT en las dos rutas y control de acceso por grupo en los dos
-handlers. `students-service` (37 tests) e `infra` (14 tests) en verde; desplegado por el
-pipeline y comprobado con las seis llamadas (401, 401, 403, 200, 403, 201). Detalle en
-"Hecho hasta ahora".
-
-**Pendientes que dejan los Días 7 y 8 (ninguno bloquea el Día 9):**
+**Pendientes que dejan los Días 7 y 8 (ninguno bloquea la Fase 3):**
 - **Varios grupos en un mismo usuario**: los tests unitarios asumen `[teacher admin]`
   (separado por espacios). Prueba real con un usuario en `teacher` y `student`: **200**,
   que es evidencia débil, porque un 200 es compatible con una lista separada por comas
@@ -633,10 +745,9 @@ pipeline y comprobado con las seis llamadas (401, 401, 403, 200, 403, 201). Deta
   hace falta ver el valor que recibe la Lambda con un log temporal o el orden de
   `cognito:groups` en el token; si llega con comas, ajustar `parse` y su test.
 - **`USER_PASSWORD_AUTH`** envía la contraseña tal cual a Cognito (por TLS); aceptable para
-  pruebas, pero el frontend de la Fase 6 debe usar SRP y cambiar el cliente.
+  pruebas, pero el frontend de la Fase 5 debe usar SRP y cambiar el cliente.
 - **Propiedad del recurso**: sin vínculo entre usuario de Cognito y alumno, el grupo
-  `student` no puede nada. «Un alumno solo sube su propia foto» queda pendiente de enlazar
-  ambos (probablemente con un atributo del usuario o el `sub` guardado en el alumno).
+  `student` no puede nada. Se aborda como primera tarea de la Fase 4.
 - **`Content-Type: application/json`** en las respuestas de los handlers (hoy salen como
   `text/plain`), con su test, en `RegisterStudentHandler` y `RequestStudentPhotoUploadHandler`.
 - **Limpieza** en `RequestStudentPhotoUploadHandler`: constante `GROUPS_CLAIM` e import
@@ -645,81 +756,28 @@ pipeline y comprobado con las seis llamadas (401, 401, 403, 200, 403, 201). Deta
   exista o no ese alumno (el `UseCase` no consulta `StudentRepository`). Ya hay
   autenticación y solo `teacher` y `admin` pueden pedirla, pero un profesor podría dejar
   objetos huérfanos; comprobar la existencia del alumno queda para más adelante. Tampoco
-  hay CORS en el bucket ni en la API: hará falta en la Fase 6.
+  hay CORS en el bucket ni en la API: hará falta en la Fase 5.
 - Opcionales: test `returns400WhenPathParametersAreNull`, test `failsFromNullIdentifier`
   en `commons`, un test que fije los identificadores lógicos de las dos Lambdas (con
   `functionName` fijo, cambiarlos hace fallar el despliegue con «ya existe»), y actualizar
   el Javadoc de `StudentsStack` (no menciona el bucket ni el pool).
 
-**Fase 2, Día 9 — cerrado y verificado en AWS (6-11-2026)** — Observabilidad: métrica
-`AccessDenied` con EMF, retención de logs de 2 semanas, alarmas de errores con tema SNS y aviso
-por correo, alarmas cableadas en la pila real y trazas leídas. `students-service` (51 tests) e
-`infra` (22 tests) en verde. Detalle en «Hecho hasta ahora».
-
-**Pendientes que deja el Día 9:**
-- **Sin alarma sobre `AccessDenied`**: la métrica existe, pero nadie recibe aviso ante una
-  avalancha de denegaciones. Candidata a un día corto.
+**Pendientes que deja el Día 9 y la lección de la alarma:**
+- **Confirmar** con `aws cognito-idp list-users --filter 'email = "alumno.prueba403@example.com"'`
+  que el usuario de prueba ya no existe.
 - Sin probar en vivo: la alarma de `RegisterStudentFunction` y el motivo `NoGroups`
   (cubiertos por tests locales).
 - **X-Ray**: no se sabe si DynamoDB y S3 aparecen en las trazas (los 403 salen antes de
   llamarlos); hace falta una llamada de un `teacher` que llegue a DynamoDB.
 - **`logRetention` obsoleta** (D-21): migrar a `logGroup` en un día dedicado.
-- El test de notificaciones solo comprueba que existe `AlarmActions`, no que apunte al tema.
+- Las alarmas `Errors` siguen con el test débil (solo comprueban `AlarmActions`; la alarma
+  nueva comprueba el `Ref` del tema).
 - Presentación: rellenar los corchetes de la diapositiva de X-Ray con 1,8 a 2,7 s (arranque en
   frío) y 7 a 10 ms (en caliente), con la salvedad de que miden solo rechazos 403.
 - Actualizar la presentación y el libro en cada cierre (el libro crece como capítulo 14 y
-  siguientes, y actualiza el 10, el 11, el 12, el 13 y el anexo E).
-
-**Fase 4B — Corrección asistida por IA y mensajería (propuesta de José, 26-10-2026; sin
-fecha, no empezar antes de las Fases 3 y 4).** Idea: tras guardar las respuestas de un
-alumno a un examen, un flujo asíncrono las evalúa con un modelo de Bedrock (preguntas
-abiertas) y propone nota y comentario; el profesor revisa y confirma. Une serverless, IA,
-hexagonal y TDD en un caso de portfolio, y da un uso real a SQS.
-- **Alcance nuevo, no contradicción**: el curso original no corrige nada (el microservicio
-  de respuestas solo las guarda y las muestra por alumno y examen). Es una ampliación del
-  dominio.
-- **Qué es realmente nuevo**: SQS con Worker Lambda y Step Functions ya se hicieron en el
-  repo anterior (hoja de ruta: Días 3-6 y 13-14), así que aquí son consolidación. Lo nuevo
-  es Bedrock y, de la hoja de ruta sin hacer, SNS con filtros hacia SQS (Días 23-24),
-  además de DLQ con redrive, respuesta parcial de lote (`ReportBatchItemFailures`) y un
-  límite de concurrencia que proteja la llamada al modelo.
-- **Decisiones que hay que reservar al diseñar las Fases 3 y 4**, para no migrar después:
-  `Question` con un criterio de corrección opcional (`rubric`); `Answer` con estado de
-  corrección (`PENDING`, `PENDING_REVIEW`, `FINAL`), nota, comentario, `modelId` y
-  `promptVersion`.
-- **Arquitectura**: puerto `AnswerGrader` en aplicación; adaptador de Bedrock en
-  infraestructura; consumidor de SQS y handler de Step Functions como adaptadores de
-  entrada que comparten la lógica (la misma idea que el ADR 01 del repo anterior).
-- **Esqueleto provisional** (el contenido se entrega día a día, como siempre): (1) dominio
-  y puertos con un grader falso, TDD; (2) adaptador de Bedrock con salida estructurada,
-  nota validada en el dominio y tests de contrato sin llamar a AWS; (3) cola SQS con DLQ y
-  consumidor (lote parcial, idempotencia, concurrencia limitada); (4) Step Functions con
-  un `Map` sobre las preguntas y `Retry`/`Catch` ante limitación de ritmo; (5) revisión
-  humana por endpoints de profesor/administrador con Cognito, la IA nunca publica una nota
-  sola; (6) SNS hacia SQS con filtros para avisos y estadísticas, opcional; (7)
-  observabilidad del flujo con métricas EMF de latencia, tokens y errores, y alarma por
-  mensajes en la DLQ; (8) evaluación del evaluador: un conjunto pequeño de respuestas
-  calificadas por José y un script que mide cuánto coincide el modelo con su criterio.
-- **Reglas fijadas desde ya**: (a) la respuesta del alumno es entrada no confiable dentro
-  del prompt (puede intentar manipular al modelo): delimitar el texto, exigir salida con
-  esquema estricto y validar el rango de la nota en el dominio; (b) los tests nunca llaman
-  a Bedrock: grader falso en aplicación y cliente simulado en los tests de contrato, y
-  solo la evaluación del día 8 hace llamadas reales, pocas; (c) cada resultado guarda
-  `modelId` y `promptVersion`; (d) solo datos sintéticos en el PoC y en el portfolio.
-- **Coste y puntos sin verificar**: Bedrock cobra por token y los precios no se han
-  comprobado en vivo; antes de habilitarlo, un presupuesto con alerta en AWS Budgets, un
-  modelo pequeño y un máximo de tokens de salida. Comprobar en la consola qué modelos hay
-  en eu-west-1 (o con perfil de inferencia entre regiones) y si hay que solicitar acceso.
-  Las respuestas de alumnos son datos personales, posiblemente de menores: revisar las
-  condiciones de tratamiento antes de usar datos reales.
-- **Decisiones abiertas, a confirmar al llegar**: (1) la tabla de mapeo fija Step
-  Functions Express por coste, pero Express admite hasta 5 minutos y no espera a una
-  persona; si la confirmación del profesor entra en la máquina de estados (token de
-  tarea) hace falta Standard, y si la revisión es un endpoint aparte valen las dos; (2)
-  SQS delante de Step Functions con una Lambda intermedia, o EventBridge Pipes (SQS a Step
-  Functions) sin ella, que sería un servicio nuevo; (3) ubicación: se propone entre la
-  Fase 4 y Subjects (5) como «4B», para no renumerar el frontend (Fase 6), citado en
-  varias notas.
+  siguientes, y actualiza el 10, el 11, el 12, el 13 y el anexo E). **Revisar tras el cambio
+  de alcance** los pasajes del libro y de la presentación que mencionan exámenes, respuestas
+  o la corrección con IA.
 
 **`CoursesServiceFactory`** sigue pospuesta hasta que exista el Lambda handler de
 matrícula (no se crea infraestructura sin consumidor).
@@ -738,3 +796,7 @@ matrícula (no se crea infraestructura sin consumidor).
   capstone; este proyecto mantiene CDK (decisión ya fijada, no se reabre) — si el
   examen pregunta por sintaxis SAM específica, el código CDK no prepara para ese
   detalle, aunque los conceptos de IaC sí son transferibles.
+- **Instrucciones del Project desactualizadas** (a ajustar a mano en la página del Project,
+  si José quiere): el «propósito de negocio» y el mapeo curso→AWS aún mencionan exámenes y
+  respuestas; la tabla de mapeo y el orden de fases del texto del Project quedan obsoletos
+  frente a este documento.
