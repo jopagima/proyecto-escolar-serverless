@@ -400,7 +400,16 @@ consolidación (ya usados en el repo anterior).
   --filter 'email = "..."'`. (7) Un comentario en español dentro del código es un error:
   reescrito en inglés como comentario del «porqué».
   **Datos de prueba**: usuario `alumno.prueba403@example.com` (grupo `student`) borrado con
-  `admin-delete-user`; **pendiente confirmar** con `list-users --filter` que ya no existe.
+  `admin-delete-user`; confirmado el 22-11-2026 con `list-users --filter 'email = ...'`
+  (salida vacía).
+  **Libro**: edición 6 (22-11-2026, 75 páginas, PDF + EPUB en inglés) con el capítulo 14 (esta
+  lección, con una figura nueva y la recapitulación de pruebas con comandos y resultados),
+  D-30, estado, pendientes, recuentos de tests y apéndice E actualizados. Se construyó sobre
+  la edición 5 de Drive (9-11-2026: once diagramas con `figs.py` y cajas «Going deeper»), no
+  sobre la 4 que quedaba en la carpeta de salida. Subida a la carpeta «Serverless School
+  System - Book» de tirantvcia@gmail.com como `*-edition-6.pdf`, `*-edition-6.epub` y
+  `book-source-edition-6.zip`; las de la edición 5 siguen ahí, sin sobrescribir (la
+  herramienta de Drive no reemplaza contenido). Fuente: ahora incluye `ch7.py` y `figs.py`.
 
 - **Cambio de alcance (22-11-2026)** — sin código nuevo. Se elimina el dominio de exámenes y
   se añaden avisos masivos; modelo de matrícula «escuela» y avisos por los dos canales (ver
@@ -735,6 +744,59 @@ jerarquía padre/hija con GSI sobre `parentId`, un día dedicado a paginación p
 **Fase 5 — Angular** (antes Fase 6): hexagonal frontend incremental. Necesitará CORS en el
 bucket y en la API, SRP en vez de `USER_PASSWORD_AUTH`, y `Content-Type: application/json`.
 
+**Cierres de los días anteriores (resumen, sin cambios):**
+
+**Fase 2, Día 5 — cerrado** (Skill definida, `courses-service` migrado, bug del
+atributo `id` corregido, mensaje duplicado limpiado).
+
+**Resuelto, sin commit propio**: `EnrollStudentInCourseUseCase` ya llama a
+`EnrollmentEligibilityService.canEnroll(...)` en vez de comparar
+`currentEnrollments`/`maxCapacity` inline — el cambio quedó incluido dentro del commit
+`refactor(courses): apply hexagonal retrofit` en vez de en un commit aparte (José lo
+confirma tras revisar el código ya comiteado, no fue un paso deliberado de ese commit).
+
+**Fase 2, Día 6 — cerrado.** Retrofit de `students-service` aplicado, commiteado paso a
+paso con aprobación explícita, desplegado vía pipeline y verificado con `curl -i` real
+(422 en validación, 201 con `id` generado por el servidor). Ver detalle completo en el
+diario ("Hecho hasta ahora") y las dos decisiones que quedan ahí documentadas
+(422 sin excepción; `id` en el body de respuesta).
+
+**Cierre de las dos tareas menores, antes de abrir el Día 7:**
+- **Javadoc de `CourseRepository`**: corregido — el texto ya no sugiere que las
+  operaciones de matrícula son un pendiente ("not part of this port yet"), ahora explica
+  que viven permanentemente en un puerto distinto (`CourseEnrollmentRepository`) por
+  tratarse de un agregado independiente. Commit: `docs(courses): fix stale
+  CourseRepository javadoc`.
+- **`Student.reconstitute`/`Email.reconstitute`**: **pospuesto**, mismo criterio que
+  `CoursesServiceFactory` (no se construye infraestructura sin consumidor real — hoy
+  no hay ningún UseCase ni handler que llame a `findById` en `students-service`). Se
+  implementará el día que exista ese consumidor.
+- **Decisión sobre los alumnos de Fase 1 con IDs no-UUID** (`"s-001"` y similares):
+  **resuelta**. Son datos de prueba generados con `curl` durante la verificación de la
+  Fase 1, sin valor de negocio que preservar. Cuando se implemente `findById` en
+  `students-service`, esos ítems antiguos simplemente no serán recuperables por ese
+  método (`Id.generateFromPlainTextIdentifier` los rechazará con `ValidationError`) —
+  se documenta como limitación conocida y aceptada, sin migración de datos. Si llegan a
+  estorbar, se borran de la tabla a mano.
+
+**Fase 2, Día 7 — cerrado y verificado en producción (10-10-2026)** — S3 presigned URL
+(foto de alumno). `students-service` (18 tests) e `infra` (9 tests) en verde; desplegado
+por el pipeline y comprobado con `GET` 200, `PUT` 200 directo a S3 y 422 con id mal
+formado (detalle en "Hecho hasta ahora"). Revisado antes del push el `git diff
+origin/main -- infra/`: solo el cableado del Día 7, sin tocar la tabla ni la ruta
+`POST /students`; el permiso quedó acotado a `bucket.arnForObjects("students/*")`.
+
+**Fase 2, Día 8 — cerrado y verificado en producción (21-10-2026)** — Cognito: User Pool,
+grupos, autorizador JWT en las dos rutas y control de acceso por grupo en los dos
+handlers. `students-service` (37 tests) e `infra` (14 tests) en verde; desplegado por el
+pipeline y comprobado con las seis llamadas (401, 401, 403, 200, 403, 201). Detalle en
+"Hecho hasta ahora".
+
+**Fase 2, Día 9 — cerrado y verificado en AWS (6-11-2026)** — Observabilidad: métrica
+`AccessDenied` con EMF, retención de logs de 2 semanas, alarmas de errores con tema SNS y aviso
+por correo, alarmas cableadas en la pila real y trazas leídas. `students-service` (51 tests) e
+`infra` (22 tests) en verde. Detalle en «Hecho hasta ahora».
+
 **Pendientes que dejan los Días 7 y 8 (ninguno bloquea la Fase 3):**
 - **Varios grupos en un mismo usuario**: los tests unitarios asumen `[teacher admin]`
   (separado por espacios). Prueba real con un usuario en `teacher` y `student`: **200**,
@@ -763,8 +825,7 @@ bucket y en la API, SRP en vez de `USER_PASSWORD_AUTH`, y `Content-Type: applica
   el Javadoc de `StudentsStack` (no menciona el bucket ni el pool).
 
 **Pendientes que deja el Día 9 y la lección de la alarma:**
-- **Confirmar** con `aws cognito-idp list-users --filter 'email = "alumno.prueba403@example.com"'`
-  que el usuario de prueba ya no existe.
+- ~~Sin alarma sobre `AccessDenied`~~ — **resuelto el 20-11-2026** (D-30).
 - Sin probar en vivo: la alarma de `RegisterStudentFunction` y el motivo `NoGroups`
   (cubiertos por tests locales).
 - **X-Ray**: no se sabe si DynamoDB y S3 aparecen en las trazas (los 403 salen antes de
