@@ -3,9 +3,8 @@ package com.jopagima.school.infra.subjects;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-
-import com.jopagima.school.infra.students.StudentsTableConstruct;
 
 import software.amazon.awscdk.Stack;
 import software.amazon.awscdk.assertions.Match;
@@ -13,11 +12,19 @@ import software.amazon.awscdk.assertions.Template;
 
 
 public class SubjectsTableConstuctTest {
-    @Test
-    void createsOnDemandTableWithCompositeKey() {
+
+    private Template template;
+
+    @BeforeEach 
+    void setUp() {
         Stack stack = new Stack();
         new SubjectsTableConstruct(stack, "SubjectsTable");
-        Template template = Template.fromStack(stack);
+        template = Template.fromStack(stack);
+    }
+
+
+    @Test
+    void createsOnDemandTableWithCompositeKey() {
 
         template.hasResourceProperties("AWS::DynamoDB::Table", 
             Map.of(
@@ -34,4 +41,21 @@ public class SubjectsTableConstuctTest {
             )
         );        
     }
+
+    @Test
+    void createsSubjectCoursesIndexWithKeysOnlyProjection() {
+
+        template.hasResourceProperties("AWS::DynamoDB::Table", Map.of(
+                "GlobalSecondaryIndexes", Match.arrayWith(List.of(
+                        Map.of(
+                                "IndexName", "SubjectCoursesIndex",
+                                "KeySchema", Match.arrayWith(List.of(
+                                        Map.of("AttributeName", "GSI1PK", "KeyType", "HASH"),
+                                        Map.of("AttributeName", "GSI1SK", "KeyType", "RANGE")
+                                )),
+                                "Projection", Map.of("ProjectionType", "KEYS_ONLY")
+                        )
+                ))
+        ));        
+    }    
 }
