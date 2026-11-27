@@ -1,4 +1,4 @@
-# Memoria de Progreso — Senior Cloud Architect Serverless
+ Memoria de Progreso — Senior Cloud Architect Serverless
 
 ## Propósito del proyecto (revisado el 22-11-2026)
 Sistema de gestión escolar (alumnos, cursos, asignaturas, matrículas y avisos masivos del
@@ -11,11 +11,10 @@ El propósito original (Fase 0) incluía exámenes, preguntas y respuestas de lo
 reabrió por decisión de José como cliente el 22-11-2026 (ver «Cambio de alcance»).
 
 ## Fase actual
-Fase: 2 (Cursos) — **cerrada** (Días 1 a 9 verificados, más la lección de la alarma)
-Día: lección «alarma sobre `AccessDenied`» cerrada y verificada en AWS el 20-11-2026.
-Cambio de alcance aprobado el 22-11-2026.
-Siguiente: **Fase 3 — Asignaturas, Día 1** (relación curso-asignatura) — a confirmar con
-«continuar».
+Fase: 3 (Asignaturas) — **Día 1 cerrado y verificado en AWS el 27-11-2026**.
+Fase 2 (Cursos) cerrada; cambio de alcance aprobado el 22-11-2026.
+Siguiente: **Fase 3, Día 2** — módulo Maven `subjects-service` (pendiente del Día 1) y
+dominio `Subject` con TDD — a confirmar con «continuar».
 
 ## Cambio de alcance (22-11-2026, decisión de José como cliente)
 - **Se elimina** el dominio de exámenes: preguntas, respuestas y la corrección con IA de
@@ -43,7 +42,7 @@ Siguiente: **Fase 3 — Asignaturas, Día 1** (relación curso-asignatura) — a
 | 0 | Diagnóstico y setup | Cerrada |
 | 1 | Alumnos (CRUD, DynamoDB, Lambda, API Gateway, pipeline CI/CD) | Cerrada, verificada en producción |
 | 2 | Cursos, hexagonal, S3, Cognito, observabilidad, alarma | Cerrada |
-| 3 | Asignaturas: relación curso-asignatura, GSI inverso, jerarquía `parentId`, paginación por cursor | Siguiente |
+| 3 | Asignaturas: relación curso-asignatura, GSI inverso, jerarquía `parentId`, paginación por cursor | En curso (Día 1 cerrado) |
 | 4 | Avisos: vínculo usuario Cognito↔alumno, publicación + in-app, reparto SNS→SQS→worker con DLQ, SES, filtros SNS por canal/urgencia, alarma por DLQ | Pendiente |
 | 4B | IA con Bedrock: borrador de avisos y clasificación de urgencia; Translate opcional | Propuesta |
 | 5 | Frontend Angular (hexagonal frontend) — antes Fase 6 | Pendiente |
@@ -417,6 +416,46 @@ consolidación (ya usados en el repo anterior).
   con Bedrock (4B), Angular (5). `README.md` reescrito y apuntando a `docs/memoria-progreso.md`
   (el enlace anterior `./memoria-progreso.md` apuntaba a la raíz, donde el fichero no está).
 
+- Fase 3, Día 1 — **Tabla de asignaturas y relación curso-asignatura** (cerrado y verificado
+  en AWS el 27-11-2026). Sesión rehecha con el formato «una pieza por turno» (ver «Formato de
+  sesión» en las decisiones): cada pieza con teoría en lenguaje sencillo, test con su motivo y
+  evidencias (rojo, verde, roto a propósito, commit) antes de pasar a la siguiente.
+  `SubjectsTableConstruct` (CDK): `SubjectsTable` on-demand con PK/SK (STRING); ficha de
+  asignatura PK=`SUBJECT#id`/SK=`METADATA` (llega en el Día 2); relación curso-asignatura como
+  adjacency list en esta misma tabla (PK=`COURSE#id`/SK=`SUBJECT#id`); GSI
+  `SubjectCoursesIndex` (GSI1PK/GSI1SK, proyección `KEYS_ONLY`), **índice disperso**: solo los
+  ítems de relación llevarán GSI1PK/GSI1SK, las fichas `METADATA` no entran en él.
+  `SubjectsStack` (compone la tabla, mismo formato que `StudentsStack`) con
+  `SubjectsStackTest` sobre la pila real (D-29), y `SubjectsStack` añadida a
+  `SchoolServerlessStage` con `SchoolServerlessStageTest` (comprueba que el *stage* contiene
+  `StudentsStack` y `SubjectsStack`). Javadoc del *stage* corregido (ya no menciona `ExamsStack`).
+  Cuatro commits, uno por test en verde: `feat(infra): add subjects table and key schema`,
+  `feat(infra): add subject-courses inverse GSI`, `feat(infra): add SubjectsStack with table`,
+  `feat(infra): deploy SubjectsStack in the stage` (`7fe1ca3`). `infra`: **30 tests** en verde
+  (antes 26).
+  **Verificado en AWS (eu-west-1)**: `SchoolPipeline` en verde con `7fe1ca3`;
+  `aws dynamodb describe-table --table-name SubjectsTable` devuelve `PAY_PER_REQUEST`, claves
+  `PK` (HASH) y `SK` (RANGE) e índice `SubjectCoursesIndex` en `ACTIVE` con `KEYS_ONLY`. La
+  tabla se crea con `DeletionPolicy: Retain` (por defecto de CDK): no se borra con la pila.
+  **Decisión de diseño**: la relación curso-asignatura vive en la tabla de **asignaturas**, no
+  en la de cursos (la operación «asignar asignatura a curso» pertenece a `subjects-service` y
+  así no se toca `courses-service`). Coste asumido: los avisos de la Fase 4 leerán de dos
+  tablas (matriculados en Cursos, asignaturas de cada curso en Asignaturas); se resolverá con
+  un modelo de lectura o denormalización en escritura. Alternativa descartada: GSI «invertido»
+  (PK=SK, SK=PK) sin atributos extra; se mantiene `GSI1PK/GSI1SK` explícito como en Cursos.
+  **Lecciones**: (1) un rojo por la razón equivocada: la plantilla usaba el id de stage `Test`
+  y el real era `TestStage`, así que el primer fallo era de nombre y no de pila ausente; se
+  detectó imprimiendo los nombres de pila, y el rojo auténtico fue el de la prueba de rotura.
+  (2) Antes de comitear un test: quitar el `println` de depuración, corregir los mensajes de
+  aserción obsoletos y borrar comentarios que ya no son verdad. (3) Un test sin aserción
+  pasa en verde sin comprobar nada: primero la aserción, luego la implementación.
+  **Hallazgo**: `CoursesTableConstruct` no está instanciado en ninguna pila, así que la tabla
+  de Cursos **nunca se ha desplegado** (mismo fallo que D-29 del Día 9). No se arregla en
+  este día; ver «Pendiente».
+  **Omisión reconocida**: al reordenar la sesión quedó fuera el módulo Maven `subjects-service`
+  (pom con `maven-shade-plugin` y `<module>` en el pom raíz). Pasa a ser la primera pieza del
+  Día 2, junto al dominio, para no dejar un módulo vacío.
+
 ## Decisiones técnicas ya tomadas (no reabrir sin motivo)
 - Repo del proyecto: `proyecto-escolar-serverless`. Maven multi-módulo (`infra`,
   `commons`, `students-service`, `courses-service`), Java 17, CDK 2.260.0, AWS SDK v2
@@ -461,6 +500,15 @@ consolidación (ya usados en el repo anterior).
   aplicación y cliente simulado en los tests de contrato); cada resultado guarda `modelId` y
   `promptVersion`; no se envían datos personales de alumnos en el prompt; AWS Budgets con
   alerta, un modelo pequeño y un máximo de tokens de salida antes de habilitarlo.
+- **Relación curso-asignatura en la tabla de asignaturas (27-11-2026)**: los ítems de relación
+  (PK=`COURSE#id`/SK=`SUBJECT#id`) y las fichas de asignatura (PK=`SUBJECT#id`/SK=`METADATA`)
+  comparten `SubjectsTable`; el índice `SubjectCoursesIndex` es disperso y `KEYS_ONLY`. Un
+  GSI nuevo por actualización de pila (límite de CloudFormation): el de `parentId`
+  (jerarquía) será un día aparte, con su propio despliegue.
+- **Formato de sesión (26-11-2026, preferencia de José)**: una sola pieza/test por turno;
+  tras cada una se esperan las evidencias (rojo, verde, roto a propósito, commit propuesto)
+  antes de dar la siguiente; cada sesión y cada test lleva una explicación teórica en
+  lenguaje sencillo de qué se hace y qué se consigue. Un commit por test en verde.
 - Persistencia con SDK v2 de bajo nivel (`DynamoDbClient`), no Enhanced Client.
 - Escrituras con `ConditionExpression` (`attribute_not_exists(PK)`) en vez de
   leer-antes-de-escribir — verificado en producción (409 real) en Fase 1.
@@ -690,6 +738,13 @@ consolidación (ya usados en el repo anterior).
   (pegada en la conversación); se borra al terminar y se comprueba con `list-users`.
 - **Enlace roto en el README** (22-11-2026): apuntaba a `./memoria-progreso.md` en la raíz, pero
   el fichero vive en `docs/`. Corregido en la reescritura del README.
+- **Rojo por la razón equivocada en el test del stage** (Fase 3 Día 1): el primer fallo decía
+  `Expected stack not found: Test-StudentsStack`, es decir, un prefijo de nombre mal supuesto
+  (`Test` frente a `TestStage`), no la pila que faltaba. Antes de implementar, comprobar que el
+  rojo es por la causa prevista; ante la duda, imprimir los nombres reales.
+- **Verde sin guardar** (Fase 3 Día 1): una ejecución de `mvn` corrió con el fichero de test
+  modificado pero sin guardar (punto en la pestaña del editor) y devolvió el resultado viejo.
+  Guardar antes de ejecutar.
 
 ## Servicios AWS de la hoja de ruta original ya acoplados
 - DynamoDB — Fase 1, Día 1.
@@ -707,13 +762,22 @@ consolidación (ya usados en el repo anterior).
 (opcional, Fase 4B).
 
 ## Pendiente / próximo día
-**Fase 3, Día 1 — siguiente (a confirmar con «continuar»).** Módulo `subjects-service` con
-`maven-shade-plugin` desde el inicio y la relación curso-asignatura como adjacency list
-(`COURSE#id` / `SUBJECT#id`) con su GSI inverso asignatura→cursos, en el mismo formato de
-siempre (material, explicación, código de partida con TODOs, modo de trabajo, commit).
+**Fase 3, Día 1 — cerrado y verificado en AWS (27-11-2026).** Tabla `SubjectsTable` con la
+relación curso-asignatura y el índice inverso `SubjectCoursesIndex`, desplegada por el
+pipeline. `infra`: 30 tests. Detalle en «Hecho hasta ahora».
 
-**Fase 3 — Asignaturas (alcance provisional):** relación curso-asignatura, GSI inverso,
-jerarquía padre/hija con GSI sobre `parentId`, un día dedicado a paginación por cursor.
+**Fase 3, Día 2 — siguiente (a confirmar con «continuar»), una pieza por turno:**
+1. Módulo Maven `subjects-service` (pom con `maven-shade-plugin` desde el inicio y
+   `<module>` en el pom raíz); commit `chore(subjects): add subjects-service module`.
+2. Dominio `Subject` (autovalidado, `Id` generado en `create()`, `reconstitute()`), con TDD.
+
+**Mini-lección pendiente, antes de la Fase 4:** instanciar `CoursesTableConstruct` en una pila
+(`CoursesStack`) con su test sobre la pila real y añadirla al *stage*; hoy la tabla de Cursos
+no existe en AWS y las matrículas la necesitan.
+
+**Fase 3 — Asignaturas (alcance provisional):** relación curso-asignatura y GSI inverso
+(**hecho en el Día 1**), jerarquía padre/hija con GSI sobre `parentId`, un día dedicado a
+paginación por cursor.
 
 **Fase 4 — Avisos (esqueleto provisional, el contenido se entrega día a día):**
 1. Vínculo usuario de Cognito ↔ alumno (antes pendiente; sin él un alumno no puede leer sus
@@ -857,6 +921,8 @@ matrícula (no se crea infraestructura sin consumidor).
   capstone; este proyecto mantiene CDK (decisión ya fijada, no se reabre) — si el
   examen pregunta por sintaxis SAM específica, el código CDK no prepara para ese
   detalle, aunque los conceptos de IaC sí son transferibles.
+- **Pendiente menor del Día 1**: mejorar los Javadoc de `SubjectsTableConstruct` y
+  `SubjectsStack` (hoy solo repiten el nombre de la clase; deberían explicar el «porqué»).
 - **Instrucciones del Project desactualizadas** (a ajustar a mano en la página del Project,
   si José quiere): el «propósito de negocio» y el mapeo curso→AWS aún mencionan exámenes y
   respuestas; la tabla de mapeo y el orden de fases del texto del Project quedan obsoletos

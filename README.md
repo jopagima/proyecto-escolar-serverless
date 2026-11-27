@@ -67,7 +67,7 @@ school-serverless-platform/
 ├── commons/                # Shared Java utilities across services
 ├── students-service/       # Alumnos bounded context (active, deployed)
 ├── courses-service/        # Cursos bounded context (active — table modeled, domain pending HTTP endpoints)
-├── subjects-service/       # Asignaturas bounded context (created at Phase 3)
+├── subjects-service/       # Asignaturas bounded context (table deployed in Phase 3 Day 1; module and domain pending)
 └── announcements-service/  # Avisos bounded context (created at Phase 4)
 ```
 
@@ -91,7 +91,9 @@ retrofit contract.
   (`PK=COURSE#<id>`, `SK=METADATA`) and its enrollment items
   (`PK=COURSE#<id>`, `SK=STUDENT#<studentId>`). A GSI answers the inverse query (e.g.
   "courses for a student") without a table scan, using `KEYS_ONLY` projection when full
-  attribute duplication isn't needed.
+  attribute duplication isn't needed. The course-subject relation follows the same
+  pattern in the subjects table (`PK=COURSE#<id>`, `SK=SUBJECT#<id>`), with a sparse
+  `KEYS_ONLY` inverse GSI (`SubjectCoursesIndex`, subject → courses).
 - **School model for enrollment**: a student enrolls in a course and inherits its
   subjects. A student's subjects are derived by querying the courses they are enrolled
   in, never stored. Enrolling directly in individual subjects (an "academy" model) is
@@ -152,7 +154,7 @@ first.
 | 0 | Setup & diagnosis | ✅ Closed |
 | 1 | Students (CRUD, DynamoDB, Lambda, API Gateway, CI/CD pipeline) | ✅ Closed — deployed and verified end-to-end in production |
 | 2 | Courses — hexagonal architecture | ✅ Closed (Día 9 of 9 verified — both services migrated to hexagonal; student photo upload via S3 presigned URL, Cognito authentication, observability and the denied-access alarm deployed and verified) |
-| 3 | Subjects (course-subject relation, inverse GSI, parent/child hierarchy, cursor pagination) | ⏳ Next |
+| 3 | Subjects (course-subject relation, inverse GSI, parent/child hierarchy, cursor pagination) | 🔄 In progress — Day 1 done: subjects table and inverse GSI deployed and verified |
 | 4 | Announcements (Cognito user ↔ student link, in-app + email delivery, SNS → SQS → worker with DLQ, SNS filters, DLQ alarm) | ⏳ Pending |
 | 4B | Generative AI with Bedrock (announcement drafting, urgency classification; Translate optional) | 💡 Proposed — starts after Phase 4 |
 | 5 | Angular frontend (hexagonal frontend activated) | ⏳ Pending |
@@ -272,4 +274,18 @@ more than five minutes apart moved the alarm `OK → ALARM` with an email, and i
 domain was dropped; the system now manages students, courses, subjects, enrollments and
 mass announcements from teachers. Nothing already built is affected: Phases 1 and 2 stay
 as they are, and the existing `teacher` Cognito group is what will authorize publishing
-announcements. Next step: Phase 3, Day 1 (course-subject relation).
+announcements.
+
+**Phase 3, Day 1 — subjects table (deployed and verified, 2026-11-27).**
+`SubjectsTableConstruct` provisions `SubjectsTable` (on-demand, `PK`/`SK`) holding both the
+subject items and the course-subject relation items (adjacency list), plus the sparse
+`SubjectCoursesIndex` GSI (`GSI1PK`/`GSI1SK`, `KEYS_ONLY`) that answers "which courses include
+this subject" without a scan. `SubjectsStack` composes it and `SchoolServerlessStage` now
+deploys it next to `StudentsStack`; both are covered by tests on the real stack and on the
+stage, so a construct that no stack instantiates cannot go unnoticed again (30 tests in
+`infra`). Verified against AWS: the pipeline ran green and `describe-table` shows
+`PAY_PER_REQUEST`, the `PK`/`SK` key schema and the index `ACTIVE` with `KEYS_ONLY`. Known
+gap: the courses table (`CoursesTableConstruct`) is not yet instantiated in any stack, so it
+has never been deployed; it is scheduled before Phase 4.
+
+Next step: Phase 3, Day 2 (the `subjects-service` Maven module and the `Subject` domain).
