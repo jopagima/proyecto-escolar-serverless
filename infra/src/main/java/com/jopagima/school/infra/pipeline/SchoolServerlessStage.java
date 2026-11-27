@@ -1,14 +1,17 @@
 package com.jopagima.school.infra.pipeline;
 
+import javax.security.auth.Subject;
+
 import com.jopagima.school.infra.students.StudentsStack;
+import com.jopagima.school.infra.subjects.SubjectsStack;
+
 import software.amazon.awscdk.Stage;
 import software.amazon.awscdk.StageProps;
 import software.constructs.Construct;
 
 /**
  * Groups every bounded-context stack that must be deployed together as one pipeline
- * run. Today it contains only StudentsStack; CoursesStack, ExamsStack, etc. join here
- * as their phases open — the pipeline does not need to change to pick them up.
+ * run. 
  */
 public class SchoolServerlessStage extends Stage {
 
@@ -19,8 +22,9 @@ public class SchoolServerlessStage extends Stage {
     public SchoolServerlessStage(final Construct scope, final String id, final StageProps props) {
         super(scope, id, props);
 
-        // Add the StudentsStack to this stage
+        
         new StudentsStack(this, "StudentsStack", null);
+        new SubjectsStack(this, "SubjectsStack", null);
     }
 
 }
