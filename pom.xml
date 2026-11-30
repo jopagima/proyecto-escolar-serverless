@@ -13,6 +13,7 @@
     <module>commons</module>
     <module>students-service</module>
     <module>courses-service</module>
+    <module>subjects-service</module>
   </modules>
 
   <name>school-serverless-platform</name>
