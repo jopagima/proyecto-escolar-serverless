@@ -15,7 +15,7 @@ public class Subject {
         this.id = Id.generateUniqueIdentifier();
     }
     public static Subject create(String name) {
-        if (name.isBlank()) {
+        if (name == null || name.isBlank()) {
             throw ValidationError.create("name cannot be blank");
         }
         return new Subject(name);

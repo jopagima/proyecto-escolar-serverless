@@ -20,6 +20,12 @@ public class SubjectTest {
     void failsToCreateSubjectWithBlankName() {
         ValidationError error = assertThrows(ValidationError.class, () -> Subject.create("  "));
         assertEquals("name cannot be blank", error.getMessage());
-    }    
+    }
+    
+    @Test
+    void failsToCreateSubjectWithNullName() {
+        ValidationError error = assertThrows(ValidationError.class, () -> Subject.create(null));
+        assertEquals("name cannot be blank", error.getMessage());
+    }
 
 }
