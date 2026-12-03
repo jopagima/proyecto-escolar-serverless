@@ -10,7 +10,7 @@ public class Subject {
     private final String name;
     private final Id id;
 
-    private Subject(String name, Id id) {
+    private Subject(Id id, String name) {
         this.name = name;
         this.id = id;
     }
@@ -20,7 +20,11 @@ public class Subject {
             throw ValidationError.create("name cannot be blank");
         }
         Id id = Id.generateUniqueIdentifier();
-        return new Subject(name, id);
+        return new Subject(id, name);
+    }
+    
+    public static Subject reconstitute(Id id, String name) {
+        return new Subject(id, name);
     }
 
     public String getName() {
