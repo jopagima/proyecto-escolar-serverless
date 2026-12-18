@@ -1,0 +1,24 @@
+package com.jopagima.school.subjects.domain.repositories;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
+import com.jopagima.school.subjects.domain.entities.Subject;
+
+public class InMemorySubjectRepositoryTest {
+    @Test
+    void findSavedSubjectById() {
+        Subject subject = Subject.create("Math");
+        SubjectRepository repository = new InMemorySubjectRepository();
+        repository.save(subject);
+
+        Optional<Subject> foundSubject = repository.findById(subject.getId());
+        assertTrue(foundSubject.isPresent());
+        assertEquals(subject.getName(), foundSubject.get().getName());
+    }
+
+}
