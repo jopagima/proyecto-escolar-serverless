@@ -15,12 +15,9 @@ public class InMemorySubjectRepository implements SubjectRepository {
 
     @Override
     public void save(Subject subject) {
-        subjects.stream()
-                .filter(subjectInMemory -> subject.getId().equals(subjectInMemory.getId()))
-                .findFirst()
-                .ifPresent(s -> {
-                    throw DomainError.createAlreadyExists("Subject with ID " + s.getId() + " already exists");
-                });
+        if(findById(subject.getId()).isPresent()) {
+            throw DomainError.createAlreadyExists("Subject with ID " + subject.getId() + " already exists");
+        }
         subjects.add(subject);
     }
 
